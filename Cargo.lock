@@ -2622,6 +2622,7 @@ dependencies = [
 name = "designcraft-compose"
 version = "0.22.0"
 dependencies = [
+ "craft-proof",
  "designcraft-color",
  "designcraft-doc",
  "designcraft-fonts",
@@ -2661,6 +2662,7 @@ dependencies = [
  "craft-csv",
  "craft-docpath",
  "craft-file-formats",
+ "craft-font-catalog",
  "craft-indd",
  "craft-keymap",
  "craft-mime",
