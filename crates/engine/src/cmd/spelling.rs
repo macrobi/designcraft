@@ -455,12 +455,15 @@ fn status(s: &mut Session, _: &Value) -> Result<Value> {
 }
 
 /// Hunspell dictionaries in the `dictionaries` folder of `settings` (the caller's settings folder)
-/// are read before the system's. The folder isn't created; the user adds it. Nothing on the web,
-/// or with `DESIGNCRAFT_NO_PREFS` set (the settings folder is not read then).
+/// are read before the system's. Native apps also read Language packs from the shared Craft Fonts
+/// store. Neither folder is created here. Both are skipped on the web or with
+/// `DESIGNCRAFT_NO_PREFS` set.
 pub fn use_settings_dictionaries(settings: Option<std::path::PathBuf>) {
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var_os("DESIGNCRAFT_NO_PREFS").is_none() {
         craft_proof::set_dictionaries_folder(settings.map(|dir| dir.join("dictionaries")));
+        let store = craft_font_catalog::font_store_dir(&craft_font_catalog::FontEnv::from_process());
+        craft_proof::packs::set_packs_dir(store.map(|dir| dir.join("language-packs")));
     }
     #[cfg(target_arch = "wasm32")]
     let _ = settings;

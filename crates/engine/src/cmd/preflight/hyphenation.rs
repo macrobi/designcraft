@@ -319,6 +319,24 @@ mod tests {
     }
 
     #[test]
+    fn hungarian_preflight_observes_pattern_availability() {
+        let embedded = option_env!("CRAFT_PROOF_EMBED_PACKS").is_some_and(|locales| locales.split(',').any(|locale| locale.trim() == "hu"));
+        let installed = std::env::var_os("DESIGNCRAFT_TEST_INSTALLED_HU").is_some();
+        if installed {
+            assert!(std::env::var_os("CRAFT_FONT_STORE").is_some(), "use an isolated font store for this test");
+            crate::cmd::spelling::use_settings_dictionaries(None);
+        }
+        let reported = warnings(&[("Hungarian", "Az asszony csendben olvas."), ("English: USA", "A demonstration follows.")], true);
+        if installed {
+            craft_proof::packs::set_packs_dir(None);
+        }
+        assert_eq!(reported.len(), usize::from(!(embedded || installed)), "{reported:?}");
+        if let Some(issue) = reported.first() {
+            assert!(issue["message"].as_str().unwrap().contains("asszony"), "{issue:?}");
+        }
+    }
+
+    #[test]
     fn extended_latin_letters_count_towards_a_word() {
         // Latin Extended-D and Extended-C letters, which composition counts too.
         for text in ["\u{A733}\u{A733}\u{A733}\u{A733}\u{A733}\u{A733}", "ab\u{A733}\u{2C65}cd"] {

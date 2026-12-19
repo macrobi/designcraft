@@ -76,6 +76,7 @@ fn same_run(a: &PlacedGlyph, b: &PlacedGlyph) -> bool {
         && b.gid != 0
         && a.face.id() == b.face.id()
         && a.style == b.style
+        && a.hyphen_inserted == b.hyphen_inserted
         && (a.sx - b.sx).abs() < 1e-9
         && (a.sy - b.sy).abs() < 1e-9
 }
@@ -601,6 +602,7 @@ impl Exporter<'_> {
         (text, ranges)
     }
 
+    /// Paint a nonempty glyph run, outlining inserted letters so PDF text retains the source.
     fn run(&mut self, s: &mut Surface, cs: &ComposedStory, glyphs: &[PlacedGlyph], baseline: f64, story: &str) {
         let g0 = &glyphs[0];
         let st = &cs.styles[g0.style as usize];
@@ -645,7 +647,8 @@ impl Exporter<'_> {
         };
         // A missing glyph is drawn as the font's .notdef outline: PDF/A and PDF/UA forbid showing
         // .notdef as text.
-        if g0.gid == 0 {
+        // Display-only hyphenation glyphs must not add characters to the text layer.
+        if g0.gid == 0 || g0.hyphen_inserted {
             self.paint_outlines(s, &glyph_outlines(glyphs, size, tan), origin, fill, stroke, weight);
         } else if let Some(font) = self.font(&face, st.all_caps) {
             self.text_run(s, glyphs, story, st.all_caps, font, origin, size, hs, tan, fill, stroke, weight);
