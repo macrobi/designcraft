@@ -25,18 +25,20 @@ available is not checked either: its words get no marks, which doesn't mean they
 |---|---|
 | English | A Hunspell pair for that English in the `dictionaries` folder (below), else the Language data when a build embeds it (`CRAFT_I18N_DIR`), else an installed system Hunspell dictionary, else the Moby word list built into `craft-proof` |
 | French and others | A Hunspell dictionary (`.aff` and `.dic`), found as below |
+| Hungarian | An installed or explicitly embedded Language pack, or a native Hunspell pair; see [Hungarian language support](hungarian-language-support.md) |
 
 Hunspell dictionaries are looked for in this order:
 
 1. The `dictionaries` folder in DesignCraft's settings folder. DesignCraft doesn't create it; add
    the folder and put the `.aff` and `.dic` files in it (for example `fr_FR.aff` and `fr_FR.dic`).
    It isn't read when `DESIGNCRAFT_NO_PREFS` is set. A Nightly build uses its own settings folder.
-2. The other places `craft-proof` documents, including the system's Hunspell and LibreOffice
-   dictionaries.
+2. Installed Language packs in the suite's shared font store.
+3. The other places `craft-proof` documents, including the system's Hunspell and LibreOffice
+   dictionaries, and explicitly embedded Language packs.
 
 Dictionaries are found when DesignCraft starts: a dictionary added while it runs is read after a
-restart. The web build has no dictionaries folder and reads no system dictionaries: only English is checked
-there. Hyphenation doesn't use these dictionaries; it keeps its own patterns.
+restart. The web build has no dictionaries folder and reads no system dictionaries; it can check
+English and languages with embedded spelling data. Hyphenation uses separate patterns.
 
 ## Limits
 

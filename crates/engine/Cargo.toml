@@ -19,6 +19,8 @@ craft-docpath = { workspace = true }
 # Style shortcuts are stored and compared as the keymap reads chords.
 craft-keymap = { workspace = true }
 craft-proof = { workspace = true }
+craft-font-catalog = { workspace = true }
+unicode-normalization = "0.1"
 designcraft-images = { workspace = true }
 designcraft-geom = { workspace = true }
 designcraft-color = { workspace = true }

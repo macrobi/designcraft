@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use unicode_normalization::UnicodeNormalization;
 
 /// Changes whenever Ignore All or the session's dictionaries change what is misspelled, so cached
 /// marks can be dropped.
@@ -224,14 +225,27 @@ fn language_spans(
     language_spans_with(doc, story, paragraphs, proof_language)
 }
 
-/// The document's user dictionary as `spelling.addWord` stores a word: lowercase, whatever the
-/// script, with either apostrophe.
+/// Canonical lookup key for document user words, preserving source byte ranges while
+/// accepting either apostrophe and either Unicode normalization form.
 fn fold(word: &str) -> String {
-    word.to_lowercase().replace('’', "'")
+    word.to_lowercase().replace('’', "'").nfc().collect()
 }
 
 fn user_dictionary(user: &[String]) -> HashSet<String> {
     user.iter().map(|w| fold(w)).collect()
+}
+
+/// Hungarian checks number suffixes and uppercase words rather than exempting them.
+fn is_hungarian(lang: ProofLang) -> bool {
+    lang.pack_locale().is_some_and(|locale| locale.primary() == "hu")
+}
+
+fn proof_options(lang: ProofLang) -> craft_proof::Options {
+    if is_hungarian(lang) {
+        craft_proof::Options { ignore_numbers: false, ignore_uppercase: false, ..Default::default() }
+    } else {
+        craft_proof::Options::default()
+    }
 }
 
 /// A paragraph's misspellings from the shared proofing, at story offsets, each word in its own
@@ -254,7 +268,15 @@ fn paragraph_issues(
     let known = |word: &str| user.contains(&fold(word));
     // "designcraft-based": the checker takes the compound as one word; each part may be known.
     let compound_known = |word: &str, lang: ProofLang| {
-        word.contains(['-', '‐']) && word.split(['-', '‐']).all(|part| !part.is_empty() && (known(part) || craft_proof::is_correct_in(part, lang)))
+        // Do not accept incorrectly suffixed Hungarian numbers by splitting and checking
+        // the number and suffix independently. An explicit whole-word user entry still wins.
+        if is_hungarian(lang) && word.chars().any(|c| c.is_ascii_digit()) {
+            return false;
+        }
+        word.contains(['-', '‐'])
+            && word
+                .split(['-', '‐'])
+                .all(|part| !part.is_empty() && (known(part) || craft_proof::is_correct_in_with(part, lang, &proof_options(lang))))
     };
     // One check per stretch of one language: craft-proof decides whether a whole text reads as
     // Vietnamese, and a Vietnamese-tagged run must not turn the English beside it unchecked.
@@ -262,7 +284,7 @@ fn paragraph_issues(
         .into_iter()
         .filter_map(|(stretch, lang)| Some((stretch.start, text.get(stretch)?, lang)))
         .flat_map(|(offset, part, lang)| {
-            craft_proof::check_text_with(part, &[(0..part.len(), lang)], &craft_proof::Options::default(), false, false)
+            craft_proof::check_text_with(part, &[(0..part.len(), lang)], &proof_options(lang), false, false)
                 .into_iter()
                 .map(move |issue| craft_proof::Issue { start: offset + issue.start, end: offset + issue.end, ..issue })
         })
@@ -300,7 +322,7 @@ fn accented_english_known(word: &str) -> bool {
     if word.is_ascii() {
         return false;
     }
-    let lower = word.to_lowercase().replace('’', "'");
+    let lower = fold(word);
     let dictionary = designcraft_compose::hyphen::Dictionary::en_us();
     let stem = lower.strip_suffix("'s").or_else(|| lower.strip_suffix('s'));
     dictionary.get(&lower).is_some() || stem.is_some_and(|stem| dictionary.get(stem).is_some())
@@ -461,6 +483,10 @@ pub fn use_settings_dictionaries(settings: Option<std::path::PathBuf>) {
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var_os("DESIGNCRAFT_NO_PREFS").is_none() {
         craft_proof::set_dictionaries_folder(settings.map(|dir| dir.join("dictionaries")));
+        // The suite's font-store installer owns the shared Language packs. Read the same
+        // per-user root as the font catalog; do not download data or create folders here.
+        let store = craft_font_catalog::font_store_dir(&craft_font_catalog::FontEnv::from_process());
+        craft_proof::packs::set_packs_dir(store.map(|dir| dir.join("language-packs")));
     }
     #[cfg(target_arch = "wasm32")]
     let _ = settings;
@@ -497,6 +523,68 @@ mod tests {
     fn flagged(s: &mut Session) -> Vec<String> {
         let r = s.execute("spelling.check", &json!({"suggestions": false})).unwrap();
         r.as_array().unwrap().iter().map(|m| m["word"].as_str().unwrap().to_owned()).collect()
+    }
+
+    /// Synthetic UTF-8 Hunspell data, authored for this test (no third-party corpus).
+    /// A child process isolates the process-wide dictionary selection from other tests.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hungarian_number_suffixes_and_canonical_user_words_keep_source_ranges() {
+        const CHILD: &str = "DESIGNCRAFT_TEST_HU_SPELLING_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "cmd::spelling::tests::hungarian_number_suffixes_and_canonical_user_words_keep_source_ranges"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "child test did not run: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("hu.aff"), "SET UTF-8\n").unwrap();
+        std::fs::write(dir.path().join("hu.dic"), "3\n2026-ban\nhelyesírás\nben\n").unwrap();
+        craft_proof::set_dictionaries_folder(Some(dir.path().to_path_buf()));
+        let text = "2026-ban 2026-ben HELYESÍRASS qzxo\u{030b}r helyesírás";
+        let (mut s, story) = session_with(text);
+        s.execute("text.select", &json!({"story": story, "anchor": 0, "focus": text.len()})).unwrap();
+        s.execute("type.char", &json!({"attrs": {"language": "Hungarian"}})).unwrap();
+        assert!(language_checked("Hungarian"));
+        s.execute("spelling.addWord", &json!({"word": "qzxőr"})).unwrap();
+        let result = s.execute("spelling.check", &json!({"story": story, "suggestions": false})).unwrap();
+        let issues = result.as_array().unwrap();
+        assert_eq!(issues.iter().map(|issue| issue["word"].as_str().unwrap()).collect::<Vec<_>>(), ["2026-ben", "HELYESÍRASS"]);
+        for issue in issues {
+            let a = issue["start"].as_u64().unwrap() as usize;
+            let b = issue["end"].as_u64().unwrap() as usize;
+            assert_eq!(text.get(a..b), issue["word"].as_str());
+        }
+        assert_eq!(s.doc().unwrap().doc.story(StoryId(story)).unwrap().text, text);
+    }
+
+    #[test]
+    #[ignore = "requires the verified hu Language pack; see docs/hungarian-language-support.md"]
+    fn hungarian_verified_pack_preserves_compounds_numbers_case_and_ranges() {
+        assert!(option_env!("CRAFT_PROOF_EMBED_PACKS").is_some_and(|locales| locales.split(',').any(|locale| locale.trim() == "hu")));
+        let text = "Árvíztűrő tükörfúrógép munkavállalóinkkal 2026-ban 2026-ben hejesírás.";
+        for lang in ["Hungarian", "hu", "hu-HU", "hu_HU"] {
+            let (mut s, story) = session_with(text);
+            s.execute("text.select", &json!({"story": story, "anchor": 0, "focus": text.len()})).unwrap();
+            s.execute("type.char", &json!({"attrs": {"language":lang}})).unwrap();
+            let result = s.execute("spelling.check", &json!({"story": story})).unwrap();
+            let issues = result.as_array().unwrap();
+            assert_eq!(issues.iter().map(|issue| issue["word"].as_str().unwrap()).collect::<Vec<_>>(), ["2026-ben", "hejesírás"], "{lang}");
+            for issue in issues {
+                let a = issue["start"].as_u64().unwrap() as usize;
+                let b = issue["end"].as_u64().unwrap() as usize;
+                assert_eq!(text.get(a..b), issue["word"].as_str());
+            }
+            assert!(issues[1]["suggestions"].as_array().unwrap().contains(&json!("helyesírás")));
+        }
     }
 
     #[test]
